@@ -11,7 +11,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <ranges>
 #include <span>
 #include <string_view>
 
@@ -24,9 +23,9 @@ namespace
     constexpr uint8_t OLED_ADDR = 0x3C;
 
     constexpr uint16_t SCREEN_WIDTH = 128;
-    constexpr uint16_t SCREEN_HEIGHT = 64;
+    constexpr uint16_t TEXT_HEIGHT = 64;
 
-    static Adafruit_SH1106G display{SCREEN_WIDTH, SCREEN_HEIGHT};
+    static Adafruit_SH1106G display{SCREEN_WIDTH, TEXT_HEIGHT};
 
     // hardcoded because they're magic numbers in the library source code
     constexpr int16_t FONT_WIDTH = 6;
@@ -38,14 +37,14 @@ namespace
 
     const auto TETOS = std::to_array({TETO_1, TETO_2});
 
-    constexpr uint16_t MESSAGE_WIDTH = 64;
-    constexpr uint16_t MESSAGE_X = SCREEN_WIDTH - MESSAGE_WIDTH;
+    constexpr uint16_t TEXT_WIDTH = 64;
+    constexpr uint16_t TEXT_X = SCREEN_WIDTH - TEXT_WIDTH;
 
     constexpr uint16_t BG_COLOR = SH110X_WHITE;
     constexpr uint16_t FG_COLOR = SH110X_BLACK;
 
-    constexpr uint16_t MAX_LINE_SIZE = MESSAGE_WIDTH / FONT_WIDTH;
-    constexpr uint16_t MAX_LINES = SCREEN_HEIGHT / FONT_HEIGHT;
+    constexpr uint16_t MAX_LINE_SIZE = TEXT_WIDTH / FONT_WIDTH;
+    constexpr uint16_t MAX_LINES = TEXT_HEIGHT / FONT_HEIGHT;
 
     template<std::size_t N>
     using inplace_string = inplace_vector<char, N>;
@@ -55,7 +54,6 @@ namespace
 
     template<std::size_t S, std::size_t N>
     void format_text(std::string_view text, inplace_strings<S, N> &lines)
-
     {
         lines.clear();
         lines.emplace_back();
@@ -85,44 +83,72 @@ namespace
         }
     }
 
-    void print_message(std::string_view text)
+    static inplace_strings<MAX_LINE_SIZE, MAX_LINES> lines{};
+
+    constexpr std::size_t MAX_TASKS = 4;
+    static task_manager<MAX_TASKS> task_mgr{};
+
+    static std::size_t cur_line;
+    static std::size_t cur_char;
+
+    constexpr decltype(task_mgr)::time SCROLL_SPEED = 75;
+    constexpr decltype(task_mgr)::time SCROLL_SPEED_VAR = 50;
+
+    auto generate_scroll_delay()
     {
-        static inplace_strings<MAX_LINE_SIZE, MAX_LINES> lines{};
-
-        format_text(text, lines);
-
-        uint16_t height = FONT_HEIGHT * lines.size();
-        uint16_t base = (SCREEN_HEIGHT - height) / 2;
-
-        display.fillRect(MESSAGE_X, 0, MESSAGE_WIDTH, SCREEN_HEIGHT, BG_COLOR);
-        display.setTextSize(1);
-        display.setTextColor(FG_COLOR);
-        display.setTextWrap(false);
-        display.setCursor(MESSAGE_X, base);
-
-        for (auto [i, line] : std::views::enumerate(lines)) {
-            uint16_t line_width = FONT_WIDTH * line.size();
-            uint16_t line_x = MESSAGE_X + ((MESSAGE_WIDTH - line_width) / 2);
-            uint16_t line_y = base + (FONT_HEIGHT * i);
-
-            display.setCursor(line_x, line_y);
-            display.write(line.data(), line.size());
-        }
+        return random(SCROLL_SPEED - SCROLL_SPEED_VAR,
+                      SCROLL_SPEED + SCROLL_SPEED_VAR);
     }
 
-    void new_message()
+    void reset_scroll()
+    {
+        cur_line = 0;
+        cur_char = 0;
+    }
+
+    void scroll_text()
+    {
+        while (cur_line < lines.size() && cur_char == lines[cur_line].size()) {
+            ++cur_line;
+            cur_char = 0;
+        }
+
+        if (cur_line == lines.size())
+            return;
+
+        uint16_t height = FONT_HEIGHT * lines.size();
+        uint16_t base = (TEXT_HEIGHT - height) / 2;
+
+        auto &line = lines[cur_line];
+
+        uint16_t line_width = FONT_WIDTH * line.size();
+        uint16_t char_x =
+            TEXT_X + ((TEXT_WIDTH - line_width) / 2) + (FONT_WIDTH * cur_char);
+        uint16_t char_y = base + (FONT_HEIGHT * cur_line);
+
+        display.setCursor(char_x, char_y);
+        display.print(line[cur_char++]);
+        display.display();
+
+        task_mgr.add_oneshot(generate_scroll_delay(), scroll_text);
+    }
+
+    bool new_message()
     {
         constexpr std::size_t MAX_MESSAGE_LEN = 64;
         static std::array<char, MAX_MESSAGE_LEN> message_buf{};
 
-        auto message = markov::generate(message_buf);
+        if (cur_line < lines.size())
+            return false;
 
-        print_message(message);
-        display.display();
+        auto text = markov::generate(message_buf);
+        format_text(text, lines);
+
+        display.fillRect(TEXT_X, 0, TEXT_WIDTH, TEXT_HEIGHT, BG_COLOR);
+        reset_scroll();
+        scroll_text();
+        return true;
     }
-
-    constexpr std::size_t MAX_TASKS = 3;
-    static task_manager<MAX_TASKS> task_mgr{};
 
     void animate_teto()
     {
@@ -133,8 +159,7 @@ namespace
                            FG_COLOR);
         display.display();
 
-        ++cur;
-        if (cur == TETOS.size())
+        if (++cur == TETOS.size())
             cur = 0;
     }
 
@@ -164,10 +189,14 @@ void setup()
 
     display.begin(OLED_ADDR, true);
     display.fillScreen(BG_COLOR);
+    display.setTextSize(1);
+    display.setTextColor(FG_COLOR);
+    display.setTextWrap(false);
+
     new_message();
 
-    task_mgr.add_task(500, animate_teto, true);
-    task_mgr.add_task(20, check_btn, true);
+    task_mgr.add_periodic(500, animate_teto, true);
+    task_mgr.add_periodic(20, check_btn, true);
 }
 
 void loop()
