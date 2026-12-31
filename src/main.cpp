@@ -2,6 +2,7 @@
 #include "generated/bitmaps.hpp"
 #include "inplace_vector.hpp"
 #include "markov.hpp"
+#include "task_manager.hpp"
 #include "word_range.hpp"
 #include <Adafruit_SH110X.h>
 #include <Arduino.h>
@@ -33,8 +34,8 @@ namespace
     constexpr int16_t FONT_HEIGHT = 8;
 
     // checked against actual bitmap dimensions with assert()
-    const uint16_t TETO_WIDTH = 64;
-    const uint16_t TETO_HEIGHT = 64;
+    constexpr uint16_t TETO_WIDTH = 64;
+    constexpr uint16_t TETO_HEIGHT = 64;
 
     const auto TETOS = std::to_array({TETO_1, TETO_2});
 
@@ -119,36 +120,8 @@ namespace
         display.display();
     }
 
-    class task {
-    public:
-        using time = unsigned long;
-        using runner = void (*)();
-
-    private:
-        time m_last_ms = 0;
-        time m_interval_ms;
-        runner m_runner;
-
-    public:
-        task(time interval_ms, runner runner)
-            : m_interval_ms{interval_ms},
-              m_runner{runner}
-        {
-        }
-
-        bool execute(time now)
-        {
-            if (now - m_last_ms < m_interval_ms)
-                return false;
-
-            m_runner();
-            m_last_ms = now;
-            return true;
-        }
-    };
-
     constexpr std::size_t MAX_TASKS = 3;
-    static inplace_vector<task, MAX_TASKS> tasks{};
+    static task_manager<MAX_TASKS> task_mgr{};
 
     void animate_teto()
     {
@@ -191,16 +164,11 @@ void setup()
     display.begin(OLED_ADDR, true);
     display.fillScreen(BG_COLOR);
 
-    animate_teto();
-    new_message();
-
-    tasks.emplace_back(500, animate_teto);
-    tasks.emplace_back(20, check_btn);
+    task_mgr.add_task(500, animate_teto, true);
+    task_mgr.add_task(20, check_btn, true);
 }
 
 void loop()
 {
-    auto now = millis();
-    for (auto &task : tasks)
-        task.execute(now);
+    task_mgr.tick();
 }
