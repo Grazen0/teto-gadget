@@ -187,10 +187,11 @@ void setup()
 
     Serial.begin(BAUD_RATE);
     pinMode(BTN_PIN, INPUT_PULLUP);
-    randomSeed(analogRead(0));
 
     display.begin(OLED_ADDR, true);
     display.fillScreen(BG_COLOR);
+
+    animate_teto();
     new_message();
 
     tasks.emplace_back(500, animate_teto);
