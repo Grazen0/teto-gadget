@@ -1,4 +1,3 @@
-#include "esp32-hal.h"
 #include "generated/bitmaps.hpp"
 #include "inplace_vector.hpp"
 #include "markov.hpp"
@@ -113,7 +112,9 @@ namespace
 
     void new_message()
     {
-        static std::array<char, 40> message_buf{};
+        constexpr std::size_t MAX_MESSAGE_LEN = 64;
+        static std::array<char, MAX_MESSAGE_LEN> message_buf{};
+
         auto message = markov::generate(message_buf);
 
         print_message(message);
@@ -163,6 +164,7 @@ void setup()
 
     display.begin(OLED_ADDR, true);
     display.fillScreen(BG_COLOR);
+    new_message();
 
     task_mgr.add_task(500, animate_teto, true);
     task_mgr.add_task(20, check_btn, true);

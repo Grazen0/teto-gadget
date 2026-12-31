@@ -19,14 +19,15 @@ namespace markov
     std::string_view generate(std::span<char> buf)
     {
         std::size_t len = 0;
-        std::size_t wid = WID_BEGIN;
+        std::size_t state_id = SID_BEGIN;
 
         while (true) {
-            wid = choose_next(wid);
-            if (wid == WID_END)
+            state_id = choose_next(state_id);
+            auto state = STATES[state_id];
+            if (state.back() == WID_END)
                 break;
 
-            std::string_view word = VOCABULARY[wid];
+            std::string_view word = VOCABULARY[state.back()];
 
             if (len != 0) {
                 if (len + 1 > buf.size())
