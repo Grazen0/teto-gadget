@@ -1,184 +1,205 @@
+#include "esp32-hal.h"
 #include "generated/bitmaps.hpp"
-#include "generated/markov.hpp"
+#include "inplace_vector.hpp"
+#include "markov.hpp"
+#include "word_range.hpp"
 #include <Adafruit_SH110X.h>
 #include <Arduino.h>
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <ranges>
+#include <span>
+#include <string_view>
 
 namespace
 {
     constexpr uint64_t BAUD_RATE = 115200;
 
+    constexpr uint8_t BTN_PIN = 15;
+
+    constexpr uint8_t OLED_ADDR = 0x3C;
+
     constexpr uint16_t SCREEN_WIDTH = 128;
     constexpr uint16_t SCREEN_HEIGHT = 64;
 
-    constexpr uint8_t OLED_ADDR = 0x3C;
-    constexpr uint8_t OLED_SDA = 2;
-    constexpr uint8_t OLED_SCL = 4;
-    constexpr int16_t OLED_RESET = -1;
-
-    Adafruit_SH1106G display{SCREEN_WIDTH, SCREEN_HEIGHT};
+    static Adafruit_SH1106G display{SCREEN_WIDTH, SCREEN_HEIGHT};
 
     // hardcoded because they're magic numbers in the library source code
     constexpr int16_t FONT_WIDTH = 6;
     constexpr int16_t FONT_HEIGHT = 8;
 
-    const uint16_t LYRICS_WIDTH = SCREEN_WIDTH - TETO_1_WIDTH;
-    const uint16_t LYRICS_X = SCREEN_WIDTH - LYRICS_WIDTH;
-    const uint16_t MAX_CHARS_PER_ROW = LYRICS_WIDTH / FONT_WIDTH;
+    // checked against actual bitmap dimensions with assert()
+    const uint16_t TETO_WIDTH = 64;
+    const uint16_t TETO_HEIGHT = 64;
 
-    class WordIterator {
-    private:
-        const char *str;
-        const char *cur;
+    const auto TETOS = std::to_array({TETO_1, TETO_2});
 
-    public:
-        explicit WordIterator(const char str[])
-            : str{str},
-              cur{str}
-        {
-        }
+    constexpr uint16_t MESSAGE_WIDTH = 64;
+    constexpr uint16_t MESSAGE_X = SCREEN_WIDTH - MESSAGE_WIDTH;
 
-        void reset()
-        {
-            cur = str;
-        }
+    constexpr uint16_t BG_COLOR = SH110X_WHITE;
+    constexpr uint16_t FG_COLOR = SH110X_BLACK;
 
-        const char *next(unsigned int &sz)
-        {
-            while (*cur && std::isspace(*cur))
-                ++cur;
+    constexpr uint16_t MAX_LINE_SIZE = MESSAGE_WIDTH / FONT_WIDTH;
+    constexpr uint16_t MAX_LINES = SCREEN_HEIGHT / FONT_HEIGHT;
 
-            if (!*cur)
-                return nullptr;
+    template<std::size_t N>
+    using inplace_string = inplace_vector<char, N>;
 
-            const char *retval = cur;
+    template<std::size_t S, std::size_t N>
+    using inplace_strings = inplace_vector<inplace_string<S>, N>;
 
-            sz = 0;
-            while (*cur && !std::isspace(*cur)) {
-                ++sz;
-                ++cur;
-            }
+    template<std::size_t S, std::size_t N>
+    void format_text(std::string_view text, inplace_strings<S, N> &lines)
 
-            return retval;
-        }
-    };
-
-    void print_lyrics(const char str[])
     {
+        lines.clear();
+        lines.emplace_back();
 
-        WordIterator iter{str};
-        unsigned int word_size = 0;
-        uint16_t n_rows = 1;
-        uint16_t cur_width = 0;
+        for (auto word : word_range{text}) {
+            auto *dest = &lines.back();
 
-        bool first = true;
-        while (iter.next(word_size) != nullptr) {
-            if (first) {
-                first = false;
-            } else {
-                cur_width += FONT_WIDTH; // add a space
+            if (word.size() > dest->capacity())
+                word = word.substr(0, dest->capacity());
 
-                if (cur_width > LYRICS_WIDTH) {
-                    cur_width = 0;
-                    ++n_rows;
+            if (!dest->empty()) {
+                // add a space
+                if (dest->full()) {
+                    lines.emplace_back();
+                    dest = &lines.back();
+                } else {
+                    dest->emplace_back(' ');
                 }
             }
 
-            unsigned int eff_size = std::min(
-                word_size, static_cast<unsigned int>(MAX_CHARS_PER_ROW));
-
-            cur_width += FONT_WIDTH * eff_size;
-            if (cur_width > LYRICS_WIDTH) {
-                cur_width -= LYRICS_WIDTH;
-                ++n_rows;
-            }
-        }
-
-        uint16_t height = n_rows * FONT_HEIGHT;
-
-        display.fillRect(LYRICS_X, 0, LYRICS_WIDTH, SCREEN_HEIGHT,
-                         SH110X_WHITE);
-        display.setTextSize(1);
-        display.setTextColor(SH110X_BLACK);
-        display.setTextWrap(false);
-        display.setCursor(LYRICS_X, (SCREEN_HEIGHT - height) / 2);
-
-        first = true;
-        iter.reset();
-        while (auto *word = iter.next(word_size)) {
-            if (first) {
-                first = false;
-            } else {
-                display.print(' ');
-
-                if (display.getCursorX() > SCREEN_WIDTH) {
-                    display.setCursor(LYRICS_X,
-                                      display.getCursorY() + FONT_HEIGHT);
-                }
+            if (dest->size() + word.size() > dest->capacity()) {
+                lines.emplace_back();
+                dest = &lines.back();
             }
 
-            unsigned int eff_size = std::min(
-                word_size, static_cast<unsigned int>(MAX_CHARS_PER_ROW));
-
-            if (display.getCursorX() + FONT_WIDTH * eff_size > SCREEN_WIDTH) {
-                display.setCursor(LYRICS_X, display.getCursorY() + FONT_HEIGHT);
-            }
-
-            display.print(String{word, word_size});
+            std::ranges::copy(word, std::back_inserter(*dest));
         }
     }
 
-    size_t choose_next(size_t word)
+    void print_message(std::string_view text)
     {
-        size_t idx = esp_random() % CHAIN_SIZE[word];
-        return CHAIN[word][idx];
+        static inplace_strings<MAX_LINE_SIZE, MAX_LINES> lines{};
+
+        format_text(text, lines);
+
+        uint16_t height = FONT_HEIGHT * lines.size();
+        uint16_t base = (SCREEN_HEIGHT - height) / 2;
+
+        display.fillRect(MESSAGE_X, 0, MESSAGE_WIDTH, SCREEN_HEIGHT, BG_COLOR);
+        display.setTextSize(1);
+        display.setTextColor(FG_COLOR);
+        display.setTextWrap(false);
+        display.setCursor(MESSAGE_X, base);
+
+        for (auto [i, line] : std::views::enumerate(lines)) {
+            uint16_t line_width = FONT_WIDTH * line.size();
+            uint16_t line_x = MESSAGE_X + ((MESSAGE_WIDTH - line_width) / 2);
+            uint16_t line_y = base + (FONT_HEIGHT * i);
+
+            display.setCursor(line_x, line_y);
+            display.write(line.data(), line.size());
+        }
+    }
+
+    void new_message()
+    {
+        static std::array<char, 40> message_buf{};
+        auto message = markov::generate(message_buf);
+
+        print_message(message);
+        display.display();
+    }
+
+    class task {
+    public:
+        using time = unsigned long;
+        using runner = void (*)();
+
+    private:
+        time m_last_ms = 0;
+        time m_interval_ms;
+        runner m_runner;
+
+    public:
+        task(time interval_ms, runner runner)
+            : m_interval_ms{interval_ms},
+              m_runner{runner}
+        {
+        }
+
+        bool execute(time now)
+        {
+            if (now - m_last_ms < m_interval_ms)
+                return false;
+
+            m_runner();
+            m_last_ms = now;
+            return true;
+        }
+    };
+
+    constexpr std::size_t MAX_TASKS = 3;
+    static inplace_vector<task, MAX_TASKS> tasks{};
+
+    void animate_teto()
+    {
+        static std::size_t cur = 0;
+
+        display.fillRect(0, 0, TETO_WIDTH, TETO_HEIGHT, BG_COLOR);
+        display.drawBitmap(0, 0, TETOS[cur].data(), TETO_WIDTH, TETO_HEIGHT,
+                           FG_COLOR);
+        display.display();
+
+        ++cur;
+        if (cur == TETOS.size())
+            cur = 0;
+    }
+
+    void check_btn()
+    {
+        static int last_val = 1;
+        int val = digitalRead(BTN_PIN);
+        if (val == last_val)
+            return;
+
+        last_val = val;
+        if (val == LOW)
+            new_message();
     }
 
 } // namespace
 
-constexpr size_t MAX_WIDTH = 40;
-
-char buf[MAX_WIDTH];
-
 void setup()
 {
+    assert(TETO_1_WIDTH == TETO_WIDTH);
+    assert(TETO_1_HEIGHT == TETO_HEIGHT);
+    assert(TETO_2_WIDTH == TETO_WIDTH);
+    assert(TETO_2_HEIGHT == TETO_HEIGHT);
+
     Serial.begin(BAUD_RATE);
+    pinMode(BTN_PIN, INPUT_PULLUP);
+    randomSeed(analogRead(0));
+
     display.begin(OLED_ADDR, true);
+    display.fillScreen(BG_COLOR);
+    new_message();
 
-    display.fillScreen(SH110X_WHITE);
-
-    size_t len = 0;
-    size_t word = WID_BEGIN;
-
-    while (true) {
-        word = choose_next(word);
-        if (word == WID_END)
-            break;
-
-        size_t wlen = strlen(VOCABULARY[word]);
-        if (len + 1 + wlen > MAX_WIDTH)
-            break;
-
-        if (len != 0)
-            buf[len++] = ' ';
-
-        memcpy(buf + len, VOCABULARY[word], wlen);
-        len += wlen;
-    }
-
-    print_lyrics(buf);
-    display.display();
+    tasks.emplace_back(500, animate_teto);
+    tasks.emplace_back(20, check_btn);
 }
 
 void loop()
 {
-    display.fillRect(0, 0, TETO_1_WIDTH, TETO_1_HEIGHT, SH110X_WHITE);
-    display.drawBitmap(0, 0, TETO_1, TETO_1_WIDTH, TETO_1_HEIGHT, SH110X_BLACK);
-    display.display();
-    delay(500);
-
-    display.fillRect(0, 0, TETO_2_WIDTH, TETO_2_HEIGHT, SH110X_WHITE);
-    display.drawBitmap(0, 0, TETO_2, TETO_2_WIDTH, TETO_2_HEIGHT, SH110X_BLACK);
-    display.display();
-    delay(500);
+    auto now = millis();
+    for (auto &task : tasks)
+        task.execute(now);
 }

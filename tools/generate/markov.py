@@ -16,7 +16,6 @@ def main():
 
     chain: defaultdict[str, list[str]] = defaultdict(list)
     chain["$"] = []
-    chain["^"] = []
 
     with open(args.corpus, encoding="utf-8") as file:
         for line in file:
@@ -38,46 +37,43 @@ def main():
         out_file.writelines(
             [
                 "#include <Arduino.h>\n",
+                "#include <string_view>\n",
+                "#include <array>\n",
                 '#include "generated/markov.hpp"\n',
                 "\n",
-                f"const size_t WID_BEGIN = {vocabulary_map['^']};\n",
-                f"const size_t WID_END = {vocabulary_map['$']};\n",
-                "\n",
-                "const char *VOCABULARY[] = {\n",
+                "namespace {\n",
+                "const auto VOCABULARY_ARR = std::to_array<const std::string_view>({\n",
             ]
         )
         out_file.writelines(f'    "{word}",\n' for word in vocabulary)
         out_file.writelines(
             [
-                "};\n",
+                "});\n",
                 "\n",
             ]
         )
         out_file.writelines(
-            f'const size_t {chain_name(id)}[] = {{{", ".join(str(vocabulary_map[w]) for w in chain[word])}}};\n'
+            f'constexpr std::array<const std::size_t, {len(chain[word])}> {chain_name(id)} = {{{", ".join(str(vocabulary_map[w]) for w in chain[word])}}};\n'
             for id, word in enumerate(vocabulary)
         )
         out_file.writelines(
             [
                 "\n",
-                "const size_t *CHAIN[] = {\n",
+                "constexpr auto CHAIN_ARR = std::to_array<const std::span<const std::size_t>>({\n",
             ]
         )
         out_file.writelines(f"    {chain_name(id)},\n" for id in range(len(vocabulary)))
         out_file.writelines(
             [
-                "};\n",
+                "});\n",
+                "}\n",
                 "\n",
-                "const size_t CHAIN_SIZE[] = {\n",
-            ]
-        )
-        out_file.writelines(
-            f"    sizeof({chain_name(id)}) / sizeof({chain_name(id)}[0]),\n"
-            for id in range(len(vocabulary))
-        )
-        out_file.writelines(
-            [
-                "};\n",
+                "namespace markov {\n",
+                f"const std::size_t WID_BEGIN = {vocabulary_map['^']};\n",
+                f"const std::size_t WID_END = {vocabulary_map['$']};\n",
+                "const std::span<const std::string_view> VOCABULARY{VOCABULARY_ARR};\n",
+                "const std::span<const std::span<const std::size_t>> CHAIN{CHAIN_ARR};\n",
+                "}\n",
             ]
         )
 

@@ -36,13 +36,15 @@ def convert(img_filename: Path, out_filename: Path):
                 f"const int16_t {var_name}_WIDTH = {img.width};\n",
                 f"const int16_t {var_name}_HEIGHT = {img.height};\n",
                 "\n",
-                f"const uint8_t PROGMEM {var_name}[] = {{",
+                f"constexpr auto {var_name}_ARR = std::to_array<const uint8_t>({{\n",
             ]
         )
-        out_file.writelines(f"    {line}" for line in lines)
+        out_file.writelines(f"    {line}\n" for line in lines)
         out_file.writelines(
             [
-                "};\n",
+                "});\n",
+                "\n",
+                f"const std::span<const uint8_t> {var_name}{{{var_name}_ARR}};\n",
             ]
         )
 

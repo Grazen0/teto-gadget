@@ -1,8 +1,14 @@
+#pragma once
 #include <Arduino.h>
+#include <array>
+#include <span>
+#include <string_view>
 
-extern const size_t WID_BEGIN;
-extern const size_t WID_END;
+namespace markov
+{
+    extern const std::size_t WID_BEGIN;
+    extern const std::size_t WID_END;
 
-extern const char *PROGMEM VOCABULARY[];
-extern const size_t *PROGMEM CHAIN[];
-extern const size_t PROGMEM CHAIN_SIZE[];
+    extern const std::span<const std::string_view> VOCABULARY;
+    extern const std::span<const std::span<const std::size_t>> CHAIN;
+} // namespace markov
