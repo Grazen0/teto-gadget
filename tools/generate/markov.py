@@ -1,3 +1,4 @@
+import json
 from argparse import ArgumentParser
 from collections import defaultdict
 from itertools import chain
@@ -63,7 +64,7 @@ def main():
                 "constexpr auto VOCABULARY_ARR = std::to_array<const std::string_view>({\n",
             ]
         )
-        out_file.writelines(f'    "{w}",\n' for w in vocabulary)
+        out_file.writelines(f"    {json.dumps(w)},\n" for w in vocabulary)
         out_file.writelines(
             [
                 "});\n",
