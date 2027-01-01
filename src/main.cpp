@@ -16,7 +16,7 @@
 
 namespace
 {
-    constexpr uint64_t BAUD_RATE = 115200;
+    constexpr uint64_t BAUD_RATE = 115'200;
 
     constexpr uint8_t BTN_PIN = 15;
 
@@ -25,7 +25,7 @@ namespace
     constexpr uint16_t SCREEN_WIDTH = 128;
     constexpr uint16_t TEXT_HEIGHT = 64;
 
-    static Adafruit_SH1106G display{SCREEN_WIDTH, TEXT_HEIGHT};
+    Adafruit_SH1106G display{SCREEN_WIDTH, TEXT_HEIGHT};
 
     // hardcoded because they're magic numbers in the library source code
     constexpr int16_t FONT_WIDTH = 6;
@@ -83,13 +83,13 @@ namespace
         }
     }
 
-    static inplace_strings<MAX_LINE_SIZE, MAX_LINES> lines{};
+    inplace_strings<MAX_LINE_SIZE, MAX_LINES> lines{};
 
     constexpr std::size_t MAX_TASKS = 4;
-    static task_manager<MAX_TASKS> task_mgr{};
+    task_manager<MAX_TASKS> task_mgr{};
 
-    static std::size_t cur_line;
-    static std::size_t cur_char;
+    std::size_t cur_line;
+    std::size_t cur_char;
 
     constexpr decltype(task_mgr)::time SCROLL_SPEED = 75;
     constexpr decltype(task_mgr)::time SCROLL_SPEED_VAR = 50;
