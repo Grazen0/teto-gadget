@@ -10,11 +10,8 @@ CompileFlags:
     - -fstrict-volatile-bitfields
     - -fno-tree-switch-conversion
     - -std=*
-    # toolchain dump also lists the riscv toolchain and picolibc; the build uses xtensa + newlib
-    - -I/home/jdgt/.platformio/packages/toolchain-riscv32-esp/*
-    - -I/home/jdgt/.platformio/packages/toolchain-xtensa-esp-elf/picolibc/*
   Add:
     - -std=gnu++23
     - -Wno-invalid-constexpr
-    - --target=i686-unknown-linux-gnu # 32-bit like xtensa; clang has no xtensa backend
+    - --target=xtensa-esp-elf # so ESP-IDF headers take their xtensa paths (__XTENSA__)
     - -nostdlibinc
