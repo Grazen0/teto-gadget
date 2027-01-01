@@ -196,7 +196,7 @@ void setup()
     new_message();
 
     task_mgr.add_periodic(500, animate_teto, true);
-    task_mgr.add_periodic(20, check_btn, true);
+    task_mgr.add_periodic(20, check_btn);
 }
 
 void loop()
